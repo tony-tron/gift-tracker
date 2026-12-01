@@ -7,6 +7,7 @@ import {
   Bookmark,
   CalendarPlus,
   Check,
+  ChevronDown,
   ExternalLink,
   Lightbulb,
   Package,
@@ -18,6 +19,24 @@ import {
 import { useGiftStore } from '@/context/GiftStoreContext';
 import { ExpressiveProgress } from '@/components/ui/ExpressiveProgress';
 import type { GiftItem, OccasionType } from '@/lib/types';
+
+type GiftStage = 'unbought' | 'bought' | 'arrived' | 'wrapped';
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ id: GiftStage; label: string }> = [
+  { id: 'unbought', label: 'Unbought' },
+  { id: 'bought', label: 'Bought' },
+  { id: 'arrived', label: 'Arrived' },
+  { id: 'wrapped', label: 'Wrapped' },
+];
+
+const ALL_STAGES: ReadonlyArray<GiftStage> = ['unbought', 'bought', 'arrived', 'wrapped'];
+
+function getGiftStage(g: GiftItem): GiftStage {
+  if (g.wrapped) return 'wrapped';
+  if (g.received) return 'arrived';
+  if (g.bought) return 'bought';
+  return 'unbought';
+}
 
 interface EventsViewProps {
   onOpenNewGift: (defaults?: { personId?: string | null; eventId?: string | null }) => void;
@@ -41,13 +60,25 @@ export function EventsView({ onOpenNewGift, onEditGift }: EventsViewProps) {
   } = useGiftStore();
 
   const [personFilter, setPersonFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'to-buy' | 'to-wrap'>('all');
+  const [selectedStages, setSelectedStages] = useState<Set<GiftStage>>(() => new Set(ALL_STAGES));
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchivedEvents, setShowArchivedEvents] = useState(false);
   const [creatingEvent, setCreatingEvent] = useState(false);
   const [newYear, setNewYear] = useState(2026);
   const [newOccasion, setNewOccasion] = useState<OccasionType>('Christmas');
   const [newCustomTitle, setNewCustomTitle] = useState('');
+
+  const toggleStage = (stage: GiftStage) => {
+    setSelectedStages((prev) => {
+      const next = new Set(prev);
+      if (next.has(stage)) {
+        next.delete(stage);
+      } else {
+        next.add(stage);
+      }
+      return next;
+    });
+  };
 
   const personMap = useMemo(() => {
     const map = new Map(people.map((p) => [p.id, p]));
@@ -78,8 +109,7 @@ export function EventsView({ onOpenNewGift, onEditGift }: EventsViewProps) {
       if (personFilter !== 'all' && personFilter !== 'unassigned' && g.personId !== personFilter) {
         return false;
       }
-      if (statusFilter === 'to-buy' && g.bought) return false;
-      if (statusFilter === 'to-wrap' && g.wrapped) return false;
+      if (!selectedStages.has(getGiftStage(g))) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const pName = g.personId ? personMap.get(g.personId)?.name.toLowerCase() || '' : '';
@@ -91,7 +121,7 @@ export function EventsView({ onOpenNewGift, onEditGift }: EventsViewProps) {
       }
       return true;
     });
-  }, [eventGifts, personFilter, statusFilter, searchQuery, personMap]);
+  }, [eventGifts, personFilter, selectedStages, searchQuery, personMap]);
 
   // Totals & Budget Progress
   const totalBudget = useMemo(
@@ -448,69 +478,64 @@ export function EventsView({ onOpenNewGift, onEditGift }: EventsViewProps) {
 
           {/* Search & Status / Recipient Filters */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-              <div style={{ position: 'relative', flex: '1 1 200px' }}>
-                <Search
-                  size={16}
-                  style={{
-                    position: 'absolute',
-                    left: '14px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    color: 'var(--md-on-surface-variant)',
-                  }}
-                />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search gifts, stores, or recipients..."
-                  className="m3-input"
-                  style={{ paddingLeft: '38px', borderRadius: '999px', height: '40px' }}
-                />
-              </div>
+            <div style={{ position: 'relative', width: '100%' }}>
+              <Search
+                size={16}
+                style={{
+                  position: 'absolute',
+                  left: '14px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--md-on-surface-variant)',
+                }}
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search gifts, stores, or recipients..."
+                className="m3-input"
+                style={{ paddingLeft: '38px', borderRadius: '999px', height: '40px' }}
+              />
+            </div>
 
-              <div style={{ display: 'flex', gap: '6px' }}>
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'to-buy', label: 'Needs Buying' },
-                    { id: 'to-wrap', label: 'Needs Wrapping' },
-                  ] as const
-                ).map((f) => (
+            <div className="m3-filter-row" role="group" aria-label="Gift filters">
+              {STATUS_FILTER_OPTIONS.map((f) => {
+                const selected = selectedStages.has(f.id);
+                return (
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setStatusFilter(f.id)}
+                    aria-pressed={selected}
+                    onClick={() => toggleStage(f.id)}
                     className="m3-chip"
-                    data-selected={statusFilter === f.id}
-                    style={{ height: '38px', fontSize: '12.5px' }}
+                    data-selected={selected}
+                    style={{ height: '38px', fontSize: '12.5px', flexShrink: 0 }}
                   >
+                    {selected && <Check size={14} />}
                     {f.label}
                   </button>
-                ))}
+                );
+              })}
+
+              <div className="m3-filter-select-wrap" data-selected={personFilter !== 'all'}>
+                <select
+                  aria-label="Filter by person"
+                  value={personFilter}
+                  onChange={(e) => setPersonFilter(e.target.value)}
+                  className="m3-filter-select"
+                >
+                  <option value="all">Person: All</option>
+                  {people.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Person: {p.name}
+                    </option>
+                  ))}
+                  <option value="unassigned">Person: General Pool</option>
+                </select>
+                <ChevronDown size={14} className="m3-filter-select-icon" aria-hidden="true" />
               </div>
             </div>
-
-            {personFilter !== 'all' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '12.5px', color: 'var(--md-on-surface-variant)' }}>
-                  Filtered by:{' '}
-                  <strong>
-                    {personFilter === 'unassigned'
-                      ? 'General Pool'
-                      : personMap.get(personFilter)?.name}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPersonFilter('all')}
-                  style={{ fontSize: '12.5px', color: 'var(--md-primary)', fontWeight: 700 }}
-                >
-                  Clear filter
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Gift Checklist Cards */}

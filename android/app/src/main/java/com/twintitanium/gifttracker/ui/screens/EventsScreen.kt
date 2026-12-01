@@ -3,6 +3,8 @@ package com.twintitanium.gifttracker.ui.screens
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -89,7 +93,11 @@ fun EventsScreen(
     }
 
     var personFilter by rememberSaveable { mutableStateOf("all") }
-    var statusFilter by rememberSaveable { mutableStateOf("all") } // all | to-buy | to-wrap
+    var showUnbought by rememberSaveable { mutableStateOf(true) }
+    var showBought by rememberSaveable { mutableStateOf(true) }
+    var showArrived by rememberSaveable { mutableStateOf(true) }
+    var showWrapped by rememberSaveable { mutableStateOf(true) }
+    var personMenuExpanded by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var creatingEvent by rememberSaveable { mutableStateOf(false) }
@@ -114,12 +122,26 @@ fun EventsScreen(
         }
     }
 
-    val filteredGifts = remember(eventGifts, personFilter, statusFilter, searchQuery, personMap) {
+    val filteredGifts = remember(
+        eventGifts,
+        personFilter,
+        showUnbought,
+        showBought,
+        showArrived,
+        showWrapped,
+        searchQuery,
+        personMap
+    ) {
         eventGifts.filter { g ->
             if (personFilter == "unassigned" && g.personId != null) return@filter false
             if (personFilter != "all" && personFilter != "unassigned" && g.personId != personFilter) return@filter false
-            if (statusFilter == "to-buy" && g.bought) return@filter false
-            if (statusFilter == "to-wrap" && g.wrapped) return@filter false
+            val stageMatches = when {
+                g.wrapped -> showWrapped
+                g.received -> showArrived
+                g.bought -> showBought
+                else -> showUnbought
+            }
+            if (!stageMatches) return@filter false
             if (searchQuery.isNotBlank()) {
                 val q = searchQuery.lowercase()
                 val pName = g.personId?.let { personMap[it]?.name?.lowercase() }.orEmpty()
@@ -381,33 +403,113 @@ fun EventsScreen(
                     .focusRequester(searchFocusRequester)
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            val unboughtStageCount = eventGifts.count { !it.bought && !it.received && !it.wrapped }
+            val boughtStageCount = eventGifts.count { it.bought && !it.received && !it.wrapped }
+            val arrivedStageCount = eventGifts.count { it.received && !it.wrapped }
+            val wrappedStageCount = eventGifts.count { it.wrapped }
+
+            @Composable
+            fun FilterControls() {
                 FilterChip(
-                    selected = statusFilter == "all",
-                    onClick = { statusFilter = "all" },
-                    label = { Text("All (${eventGifts.size})") }
+                    selected = showUnbought,
+                    onClick = { showUnbought = !showUnbought },
+                    leadingIcon = if (showUnbought) {
+                        { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("Unbought ($unboughtStageCount)", maxLines = 1, softWrap = false) }
                 )
                 FilterChip(
-                    selected = statusFilter == "to-buy",
-                    onClick = { statusFilter = "to-buy" },
-                    label = { Text("To Buy (${eventGifts.count { !it.bought }})") }
+                    selected = showBought,
+                    onClick = { showBought = !showBought },
+                    leadingIcon = if (showBought) {
+                        { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("Bought ($boughtStageCount)", maxLines = 1, softWrap = false) }
                 )
                 FilterChip(
-                    selected = statusFilter == "to-wrap",
-                    onClick = { statusFilter = "to-wrap" },
-                    label = { Text("To Wrap (${eventGifts.count { !it.wrapped }})") }
+                    selected = showArrived,
+                    onClick = { showArrived = !showArrived },
+                    leadingIcon = if (showArrived) {
+                        { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("Arrived ($arrivedStageCount)", maxLines = 1, softWrap = false) }
                 )
-                dataset.people.forEach { person ->
+                FilterChip(
+                    selected = showWrapped,
+                    onClick = { showWrapped = !showWrapped },
+                    leadingIcon = if (showWrapped) {
+                        { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text("Wrapped ($wrappedStageCount)", maxLines = 1, softWrap = false) }
+                )
+
+                Box {
+                    val selectedPersonLabel = when (personFilter) {
+                        "all" -> "Person: All"
+                        "unassigned" -> "Person: General Pool"
+                        else -> "Person: ${personMap[personFilter]?.name ?: "Unknown"}"
+                    }
                     FilterChip(
-                        selected = personFilter == person.id,
-                        onClick = { personFilter = if (personFilter == person.id) "all" else person.id },
-                        label = { Text(person.name) }
+                        selected = personFilter != "all",
+                        onClick = { personMenuExpanded = true },
+                        label = { Text(selectedPersonLabel, maxLines = 1, softWrap = false) },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Rounded.ArrowDropDown,
+                                contentDescription = "Select person",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     )
+                    DropdownMenu(
+                        expanded = personMenuExpanded,
+                        onDismissRequest = { personMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("All People") },
+                            onClick = {
+                                personFilter = "all"
+                                personMenuExpanded = false
+                            }
+                        )
+                        dataset.people.forEach { person ->
+                            DropdownMenuItem(
+                                text = { Text(person.name) },
+                                onClick = {
+                                    personFilter = person.id
+                                    personMenuExpanded = false
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("General Pool") },
+                            onClick = {
+                                personFilter = "unassigned"
+                                personMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (isTwoPane) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterControls()
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterControls()
                 }
             }
         }
